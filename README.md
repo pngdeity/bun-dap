@@ -13,9 +13,33 @@ Chrome DevTools Protocol, so `vscode-js-debug` cannot drive it reliably. Bun's
 official VS Code extension hosts its adapter inline inside the VS Code extension
 host rather than shipping a standalone DAP binary.
 
-`bun-dap` fills that gap for Neovim (`nvim-dap`), Helix, Zed, OpenCode, and
+`bun-dap` is a lightweight, zero-dependency JSC-to-DAP compatibility shim that
+fills that gap for Neovim (`nvim-dap`), Helix, Zed, OpenCode, and
 [`mcp-dap-router`](https://github.com/pngdeity/mcp-dap-router) as a static Go
 binary (~5 MB).
+
+## Scope & retirement
+
+`bun-dap` is a pragmatic bridge over a missing upstream boundary, not a
+permanent runtime replacement. If Bun ships a native `--dap` flag or extracts
+its official VS Code adapter into a standalone binary, `bun-dap` is intended to
+be retired in favor of upstream.
+
+## Known limitations
+
+- **Single main thread:** Reports `MainThreadID = 1` only; Bun Worker threads
+  are not modeled yet.
+- **Inline source maps only:** Decodes `data:` Source Map v3 URIs embedded by
+  Bun; external `.map` file fetching is not implemented.
+- **Hit-count approximation:** `ParseHitCondition` approximates hit-count
+  expressions onto JSC's `ignoreCount` mechanism rather than full DAP operator
+  semantics.
+- **Exception break mode:** `exceptionInfo` currently reports
+  `breakMode: "unhandled"`.
+- **Console burst capping:** The adapter queues up to `512` unread
+  `Console.messageAdded` events and drops excess console output rather than
+  blocking the inspector WebSocket reader and stalling debugger RPCs.
+  `Debugger.*` events are never dropped.
 
 ## Supported capabilities
 

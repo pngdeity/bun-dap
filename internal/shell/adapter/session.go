@@ -21,7 +21,10 @@ import (
 	"github.com/pngdeity/bun-dap/internal/shell/jsc"
 )
 
-const callTimeout = 15 * time.Second
+const (
+	callTimeout            = 15 * time.Second
+	maxQueuedConsoleEvents = 512
+)
 
 type jscEvent struct {
 	method string
@@ -35,8 +38,11 @@ type Session struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	evCh   chan jscEvent
-	evDone chan struct{}
+	evMu         sync.Mutex
+	evQueue      []jscEvent
+	evConsoleCnt int
+	evNotify     chan struct{}
+	evDone       chan struct{}
 
 	mu     sync.Mutex
 	state  *core.State
@@ -51,12 +57,12 @@ type Session struct {
 func New(rwc io.ReadWriteCloser) *Session {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Session{
-		conn:   dapwire.NewConn(rwc),
-		ctx:    ctx,
-		cancel: cancel,
-		evCh:   make(chan jscEvent, 256),
-		evDone: make(chan struct{}),
-		state:  core.NewState(),
+		conn:     dapwire.NewConn(rwc),
+		ctx:      ctx,
+		cancel:   cancel,
+		evNotify: make(chan struct{}, 1),
+		evDone:   make(chan struct{}),
+		state:    core.NewState(),
 	}
 }
 
@@ -65,6 +71,7 @@ func (s *Session) Serve(ctx context.Context) error {
 	go s.eventLoop()
 	defer func() {
 		s.shutdown(true)
+		_ = s.conn.Close()
 		<-s.evDone
 	}()
 
@@ -717,20 +724,64 @@ func (s *Session) handleSource(raw json.RawMessage) (protocol.SourceResponseBody
 }
 
 func (s *Session) enqueueEvent(method string, params json.RawMessage) {
-	select {
-	case s.evCh <- jscEvent{method: method, params: params}:
-	case <-s.ctx.Done():
+	if s.ctx.Err() != nil {
+		return
 	}
+	s.evMu.Lock()
+	if method == "Console.messageAdded" {
+		if s.evConsoleCnt >= maxQueuedConsoleEvents {
+			s.evMu.Unlock()
+			return
+		}
+		s.evConsoleCnt++
+	}
+	s.evQueue = append(s.evQueue, jscEvent{method: method, params: params})
+	s.evMu.Unlock()
+
+	select {
+	case s.evNotify <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Session) dequeueEvent() (jscEvent, bool) {
+	s.evMu.Lock()
+	defer s.evMu.Unlock()
+	if len(s.evQueue) == 0 {
+		return jscEvent{}, false
+	}
+	ev := s.evQueue[0]
+	s.evQueue[0] = jscEvent{}
+	s.evQueue = s.evQueue[1:]
+	if len(s.evQueue) == 0 {
+		s.evQueue = nil
+	}
+	if ev.method == "Console.messageAdded" && s.evConsoleCnt > 0 {
+		s.evConsoleCnt--
+	}
+	return ev, true
 }
 
 func (s *Session) eventLoop() {
 	defer close(s.evDone)
 	for {
+		if s.ctx.Err() != nil {
+			return
+		}
+		for {
+			if s.ctx.Err() != nil {
+				return
+			}
+			ev, ok := s.dequeueEvent()
+			if !ok {
+				break
+			}
+			s.handleJSCEvent(ev.method, ev.params)
+		}
 		select {
 		case <-s.ctx.Done():
 			return
-		case ev := <-s.evCh:
-			s.handleJSCEvent(ev.method, ev.params)
+		case <-s.evNotify:
 		}
 	}
 }

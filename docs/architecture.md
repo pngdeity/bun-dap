@@ -8,14 +8,14 @@ zero JSON decoding. All side effects live behind thin shell packages.
 
 ## Package boundaries
 
-| Layer           | Package                   | Responsibility                                                                                                                            |
-| --------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Protocol DTOs   | `internal/protocol`       | Pure DAP and JSC Inspector structs with zero imports.                                                                                     |
-| Functional Core | `internal/core`           | Deterministic session `State`, breakpoint/placeholder planning, pause/frame/variable epochs, expression & output formatting.              |
-| Functional Core | `internal/core/sourcemap` | Pure Source Map v3 VLQ decoder and forward/reverse lookup indices (`New`, `Original`, `Generated`).                                       |
-| Shell (Wire)    | `internal/shell/dapwire`  | `Content-Length` framing, sequence counters, and DAP request/response/event envelopes.                                                    |
-| Shell (JSC)     | `internal/shell/jsc`      | WebKit/JSC Inspector WebSocket client (`Ref-Event-Loop: 0`), `BUN_INSPECT` / `BUN_INSPECT_NOTIFY` launcher, and data-URI/JSON map codec.  |
-| Shell (Adapter) | `internal/shell/adapter`  | Mutex-guarded session shell: JSON unmarshaling, OS path/symlink normalization, JSC RPC execution, DAP event emission, and live E2E tests. |
+| Layer           | Package                   | Responsibility                                                                                                                                                                                                                 |
+| --------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Protocol DTOs   | `internal/protocol`       | Pure DAP and JSC Inspector structs with zero imports.                                                                                                                                                                          |
+| Functional Core | `internal/core`           | Deterministic session `State`, breakpoint/placeholder planning, pause/frame/variable epochs, expression & output formatting.                                                                                                   |
+| Functional Core | `internal/core/sourcemap` | Pure Source Map v3 VLQ decoder and forward/reverse lookup indices (`New`, `Original`, `Generated`).                                                                                                                            |
+| Shell (Wire)    | `internal/shell/dapwire`  | `Content-Length` framing, sequence counters, and DAP request/response/event envelopes.                                                                                                                                         |
+| Shell (JSC)     | `internal/shell/jsc`      | WebKit/JSC Inspector WebSocket client (`Ref-Event-Loop: 0`), `BUN_INSPECT` / `BUN_INSPECT_NOTIFY` launcher, and data-URI/JSON map codec.                                                                                       |
+| Shell (Adapter) | `internal/shell/adapter`  | Mutex-guarded session shell: JSON unmarshaling, OS path/symlink normalization, non-blocking event queue (`evMu`/`evQueue`/`evNotify` with bounded console backlog), JSC RPC execution, DAP event emission, and live E2E tests. |
 
 ## Mechanical purity gate
 
