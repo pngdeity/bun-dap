@@ -111,6 +111,7 @@ func NewState() *State {
 	return &State{
 		lineOffset:         1,
 		colOffset:          1,
+		excFilters:         []string{"debugger"},
 		scriptsByID:        make(map[string]*scriptInfo),
 		scriptsByPath:      make(map[string]*scriptInfo),
 		scriptsByRef:       make(map[int]*scriptInfo),
@@ -230,6 +231,13 @@ func (s *State) PlanConfigurationDone() ConfigurationDonePlan {
 	if len(s.excFilters) > 0 {
 		plan.ApplyExceptionFilters = true
 		plan.ExceptionFilters = BuildExceptionFilterPlan(s.excFilters)
+	}
+	if s.stopOnEntry {
+		plan.ApplyExceptionFilters = true
+		if plan.ExceptionFilters.State == "" {
+			plan.ExceptionFilters.State = "none"
+		}
+		plan.ExceptionFilters.DebuggerStatements = true
 	}
 	for path, list := range s.desiredBPs {
 		if len(list) == 0 || strings.HasPrefix(path, "ref:") {

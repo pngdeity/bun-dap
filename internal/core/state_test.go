@@ -410,3 +410,22 @@ func TestLifecycleDisconnectExceptionInfoAndLoadedSources(t *testing.T) {
 		t.Fatalf("unexpected LoadedSources ordering: %+v", loaded.Sources)
 	}
 }
+
+func TestDefaultDebuggerFilterAndStopOnEntry(t *testing.T) {
+	s := NewState()
+	cfg := s.PlanConfigurationDone()
+	if !cfg.ApplyExceptionFilters || cfg.ExceptionFilters.State != "none" || !cfg.ExceptionFilters.DebuggerStatements {
+		t.Fatalf("expected default debugger filter enabled on fresh state, got %+v", cfg)
+	}
+
+	// Even if client explicitly clears exception filters, stopOnEntry must still
+	// enable DebuggerStatements during configurationDone so Bun's ?break=1 stops.
+	if err := s.BeginLaunch(protocol.LaunchArguments{Program: "/entry.ts", StopOnEntry: true}); err != nil {
+		t.Fatal(err)
+	}
+	s.SetExceptionBreakpoints(nil)
+	cfg2 := s.PlanConfigurationDone()
+	if !cfg2.ApplyExceptionFilters || cfg2.ExceptionFilters.State != "none" || !cfg2.ExceptionFilters.DebuggerStatements {
+		t.Fatalf("expected stopOnEntry to enable DebuggerStatements even with nil filters, got %+v", cfg2)
+	}
+}

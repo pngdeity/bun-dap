@@ -585,3 +585,36 @@ console.log("RES=" + fn(7));
 		t.Fatalf("exitCode = %d, want 0", exited.ExitCode)
 	}
 }
+
+func TestE2EStopOnEntry(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "entry.ts")
+	src := `const x = 1;
+console.log("ENTRY=" + x);
+`
+	if err := os.WriteFile(script, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tc := startTestSession(t)
+	tc.request("initialize", protocol.InitializeArguments{ClientID: "bun-dap-test"})
+	tc.waitEvent("initialized")
+
+	// Intentionally do NOT call setExceptionBreakpoints before configurationDone.
+	tc.request("launch", protocol.LaunchArguments{
+		Program:     script,
+		Cwd:         dir,
+		StopOnEntry: true,
+	})
+	tc.request("configurationDone", nil)
+
+	stopped := decodeBody[protocol.StoppedEventBody](t, tc.waitEvent("stopped").Body)
+	if stopped.Reason != "entry" {
+		t.Fatalf("stop reason = %q, want entry", stopped.Reason)
+	}
+	tc.request("continue", nil)
+	exited := decodeBody[protocol.ExitedEventBody](t, tc.waitEvent("exited").Body)
+	if exited.ExitCode != 0 {
+		t.Fatalf("exitCode = %d, want 0", exited.ExitCode)
+	}
+}
