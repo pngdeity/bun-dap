@@ -1,5 +1,5 @@
-// Package dap implements Content-Length framing and DAP message types.
-package dap
+// Package dapwire implements Content-Length framing and DAP message envelopes.
+package dapwire
 
 import (
 	"bufio"
@@ -17,7 +17,7 @@ import (
 const MaxMessageSize = 16 << 20
 
 // ErrMessageTooLarge is returned when a Content-Length header exceeds MaxMessageSize.
-var ErrMessageTooLarge = errors.New("dap: message exceeds maximum size")
+var ErrMessageTooLarge = errors.New("dapwire: message exceeds maximum size")
 
 // BaseMessage holds fields common to all DAP requests, responses, and events.
 type BaseMessage struct {
@@ -88,7 +88,7 @@ func (c *Conn) ReadRequest() (*Request, error) {
 	}
 	var req Request
 	if err := json.Unmarshal(body, &req); err != nil {
-		return nil, fmt.Errorf("dap: unmarshal request: %w", err)
+		return nil, fmt.Errorf("dapwire: unmarshal request: %w", err)
 	}
 	return &req, nil
 }
@@ -131,7 +131,7 @@ func (c *Conn) SendEvent(name string, body any) error {
 func (c *Conn) WriteJSON(v any) error {
 	payload, err := json.Marshal(v)
 	if err != nil {
-		return fmt.Errorf("dap: marshal message: %w", err)
+		return fmt.Errorf("dapwire: marshal message: %w", err)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -157,7 +157,7 @@ func ReadMessage(r *bufio.Reader) ([]byte, error) {
 		if strings.EqualFold(strings.TrimSpace(k), "Content-Length") {
 			n, perr := strconv.Atoi(strings.TrimSpace(v))
 			if perr != nil || n < 0 {
-				return nil, fmt.Errorf("dap: invalid Content-Length %q", v)
+				return nil, fmt.Errorf("dapwire: invalid Content-Length %q", v)
 			}
 			if n > MaxMessageSize {
 				return nil, ErrMessageTooLarge
@@ -166,7 +166,7 @@ func ReadMessage(r *bufio.Reader) ([]byte, error) {
 		}
 	}
 	if contentLength < 0 {
-		return nil, errors.New("dap: missing Content-Length header")
+		return nil, errors.New("dapwire: missing Content-Length header")
 	}
 	buf := make([]byte, contentLength)
 	if _, err := io.ReadFull(r, buf); err != nil {

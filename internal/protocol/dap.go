@@ -1,4 +1,6 @@
-package dap
+// Package protocol defines pure DAP and JSC Inspector data transfer types
+// with zero I/O dependencies.
+package protocol
 
 // InitializeArguments captures DAP initialize request arguments.
 type InitializeArguments struct {

@@ -1,19 +1,13 @@
-// Package sourcemap implements a pure-Go Source Map v3 VLQ decoder tailored
-// for Bun's inline data-URI source maps.
+// Package sourcemap implements a pure-Go Source Map v3 VLQ decoder and
+// forward/reverse lookup index with zero I/O or JSON dependencies.
 package sourcemap
 
 import (
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 )
-
-var sourceMappingURLRe = regexp.MustCompile(`//[#@]\s*sourceMappingURL=([^\s]+)`)
 
 const vlqChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
@@ -45,91 +39,15 @@ type Map struct {
 	origLines []int
 }
 
-type rawSourceMap struct {
-	Version  int      `json:"version"`
-	Sources  []string `json:"sources"`
-	Mappings string   `json:"mappings"`
-}
-
-// ParseSourceMapURL parses a Bun Debugger.scriptParsed sourceMapURL value.
-// It accepts inline `data:...` URIs (base64, base64url, or percent-encoded)
-// as well as `//# sourceMappingURL=...` comment strings.
-func ParseSourceMapURL(raw string) (*Map, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil, errors.New("sourcemap: empty sourceMapURL")
-	}
-	if !strings.HasPrefix(raw, "data:") {
-		m := sourceMappingURLRe.FindStringSubmatch(raw)
-		if len(m) < 2 {
-			return nil, fmt.Errorf("sourcemap: unsupported sourceMapURL %q", truncate(raw, 80))
-		}
-		raw = m[1]
-	}
-	comma := strings.IndexByte(raw, ',')
-	if comma < 0 {
-		return nil, errors.New("sourcemap: malformed data URI (missing comma)")
-	}
-	meta := strings.ToLower(raw[:comma])
-	payload := raw[comma+1:]
-
-	var decoded []byte
-	var err error
-	if strings.Contains(meta, ";base64") {
-		decoded, err = decodeBase64Flexible(payload)
-		if err != nil {
-			return nil, fmt.Errorf("sourcemap: decode base64: %w", err)
-		}
-	} else {
-		unescaped, uerr := url.QueryUnescape(payload)
-		if uerr != nil {
-			return nil, fmt.Errorf("sourcemap: decode data URI: %w", uerr)
-		}
-		decoded = []byte(unescaped)
-	}
-	return ParseJSON(decoded)
-}
-
-func decodeBase64Flexible(s string) ([]byte, error) {
-	s = strings.TrimSpace(s)
-	// Try percent-decoding only when '%' is present.
-	if strings.ContainsRune(s, '%') {
-		if u, err := url.QueryUnescape(s); err == nil {
-			s = u
-		}
-	}
-	encodings := []*base64.Encoding{
-		base64.StdEncoding,
-		base64.RawStdEncoding,
-		base64.URLEncoding,
-		base64.RawURLEncoding,
-	}
-	var lastErr error
-	for _, enc := range encodings {
-		b, err := enc.DecodeString(s)
-		if err == nil {
-			return b, nil
-		}
-		lastErr = err
-	}
-	return nil, lastErr
-}
-
-// ParseJSON parses a raw Source Map v3 JSON payload.
-func ParseJSON(data []byte) (*Map, error) {
-	var raw rawSourceMap
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("sourcemap: unmarshal JSON: %w", err)
-	}
-	if raw.Version != 3 {
-		return nil, fmt.Errorf("sourcemap: unsupported version %d (want 3)", raw.Version)
-	}
+// New constructs a decoded Source Map v3 lookup index from sources and a
+// raw VLQ mappings string.
+func New(sources []string, mappings string) (*Map, error) {
 	sm := &Map{
-		Sources: raw.Sources,
+		Sources: sources,
 		byGen:   make(map[int][]Mapping),
 		byOrig:  make(map[int][]Mapping),
 	}
-	if err := sm.decodeMappings(raw.Mappings); err != nil {
+	if err := sm.decodeMappings(mappings); err != nil {
 		return nil, err
 	}
 	for line, list := range sm.byGen {
@@ -292,11 +210,4 @@ func findOrigEntry(list []Mapping, origCol int) (Mapping, bool) {
 		return list[idx], true
 	}
 	return list[0], true
-}
-
-func truncate(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	return s[:max] + "..."
 }

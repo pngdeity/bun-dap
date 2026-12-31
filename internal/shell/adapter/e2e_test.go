@@ -14,21 +14,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pngdeity/bun-dap/internal/dap"
+	"github.com/pngdeity/bun-dap/internal/protocol"
+	"github.com/pngdeity/bun-dap/internal/shell/dapwire"
 )
 
 type dapTestClient struct {
 	t      *testing.T
-	conn   *dap.Conn
+	conn   *dapwire.Conn
 	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan error
 
 	mu     sync.Mutex
 	seq    int
-	resps  chan dap.Response
-	events chan dap.Event
-	allEv  []dap.Event
+	resps  chan dapwire.Response
+	events chan dapwire.Event
+	allEv  []dapwire.Event
 }
 
 func startTestSession(t *testing.T) *dapTestClient {
@@ -48,12 +49,12 @@ func startTestSession(t *testing.T) *dapTestClient {
 
 	tc := &dapTestClient{
 		t:      t,
-		conn:   dap.NewConn(clientConn),
+		conn:   dapwire.NewConn(clientConn),
 		ctx:    ctx,
 		cancel: cancel,
 		done:   done,
-		resps:  make(chan dap.Response, 64),
-		events: make(chan dap.Event, 256),
+		resps:  make(chan dapwire.Response, 64),
+		events: make(chan dapwire.Event, 256),
 	}
 
 	go tc.readLoop()
@@ -75,14 +76,14 @@ func (tc *dapTestClient) readLoop() {
 		if err != nil {
 			return
 		}
-		var base dap.BaseMessage
+		var base dapwire.BaseMessage
 		if err := json.Unmarshal(raw, &base); err != nil {
 			continue
 		}
 		switch base.Type {
 		case "response":
 			var r struct {
-				dap.BaseMessage
+				dapwire.BaseMessage
 				RequestSeq int             `json:"request_seq"`
 				Success    bool            `json:"success"`
 				Command    string          `json:"command"`
@@ -90,7 +91,7 @@ func (tc *dapTestClient) readLoop() {
 				Body       json.RawMessage `json:"body,omitempty"`
 			}
 			if json.Unmarshal(raw, &r) == nil {
-				tc.resps <- dap.Response{
+				tc.resps <- dapwire.Response{
 					BaseMessage: r.BaseMessage,
 					RequestSeq:  r.RequestSeq,
 					Success:     r.Success,
@@ -101,12 +102,12 @@ func (tc *dapTestClient) readLoop() {
 			}
 		case "event":
 			var ev struct {
-				dap.BaseMessage
+				dapwire.BaseMessage
 				Event string          `json:"event"`
 				Body  json.RawMessage `json:"body,omitempty"`
 			}
 			if json.Unmarshal(raw, &ev) == nil {
-				parsed := dap.Event{
+				parsed := dapwire.Event{
 					BaseMessage: ev.BaseMessage,
 					Event:       ev.Event,
 					Body:        ev.Body,
@@ -123,7 +124,7 @@ func (tc *dapTestClient) readLoop() {
 	}
 }
 
-func (tc *dapTestClient) request(cmd string, args any) dap.Response {
+func (tc *dapTestClient) request(cmd string, args any) dapwire.Response {
 	tc.t.Helper()
 	tc.mu.Lock()
 	tc.seq++
@@ -138,8 +139,8 @@ func (tc *dapTestClient) request(cmd string, args any) dap.Response {
 		}
 		rawArgs = b
 	}
-	req := dap.Request{
-		BaseMessage: dap.BaseMessage{Seq: seq, Type: "request"},
+	req := dapwire.Request{
+		BaseMessage: dapwire.BaseMessage{Seq: seq, Type: "request"},
 		Command:     cmd,
 		Arguments:   rawArgs,
 	}
@@ -161,7 +162,7 @@ func (tc *dapTestClient) request(cmd string, args any) dap.Response {
 	}
 }
 
-func (tc *dapTestClient) waitEvent(name string) dap.Event {
+func (tc *dapTestClient) waitEvent(name string) dapwire.Event {
 	tc.t.Helper()
 	for {
 		select {
@@ -171,7 +172,7 @@ func (tc *dapTestClient) waitEvent(name string) dap.Event {
 			}
 		case <-tc.ctx.Done():
 			tc.mu.Lock()
-			evs := append([]dap.Event(nil), tc.allEv...)
+			evs := append([]dapwire.Event(nil), tc.allEv...)
 			tc.mu.Unlock()
 			for _, e := range evs {
 				b, _ := e.Body.(json.RawMessage)
@@ -200,7 +201,6 @@ func decodeBody[T any](t *testing.T, raw any) T {
 func TestE2ELaunchTypeScriptSourceMaps(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "app.ts")
-	// Interfaces and types shift generated line numbers relative to source lines.
 	src := `interface Pair {
   a: number;
   b: number;
@@ -226,30 +226,29 @@ console.log("OUT=" + out);
 	}
 
 	tc := startTestSession(t)
-	tc.request("initialize", dap.InitializeArguments{ClientID: "bun-dap-test"})
+	tc.request("initialize", protocol.InitializeArguments{ClientID: "bun-dap-test"})
 	tc.waitEvent("initialized")
 
-	tc.request("launch", dap.LaunchArguments{
+	tc.request("launch", protocol.LaunchArguments{
 		Program: script,
 		Cwd:     dir,
 	})
-	// Deferred breakpoint set BEFORE configurationDone on a line shifted by TS types!
-	bpResp := tc.request("setBreakpoints", dap.SetBreakpointsArguments{
-		Source:      dap.Source{Path: script},
-		Breakpoints: []dap.SourceBreakpoint{{Line: 14}}, // const total: number = ...
+	bpResp := tc.request("setBreakpoints", protocol.SetBreakpointsArguments{
+		Source:      protocol.Source{Path: script},
+		Breakpoints: []protocol.SourceBreakpoint{{Line: 14}},
 	})
-	bpBody := decodeBody[dap.SetBreakpointsResponseBody](t, bpResp.Body)
+	bpBody := decodeBody[protocol.SetBreakpointsResponseBody](t, bpResp.Body)
 	if len(bpBody.Breakpoints) != 1 {
 		t.Fatalf("expected 1 breakpoint, got %+v", bpBody.Breakpoints)
 	}
 
 	tc.request("configurationDone", nil)
-	stopped := decodeBody[dap.StoppedEventBody](t, tc.waitEvent("stopped").Body)
+	stopped := decodeBody[protocol.StoppedEventBody](t, tc.waitEvent("stopped").Body)
 	if stopped.Reason != "breakpoint" {
 		t.Fatalf("stop reason = %q, want breakpoint", stopped.Reason)
 	}
 
-	st := decodeBody[dap.StackTraceResponseBody](t, tc.request("stackTrace", dap.StackTraceArguments{ThreadID: 1}).Body)
+	st := decodeBody[protocol.StackTraceResponseBody](t, tc.request("stackTrace", protocol.StackTraceArguments{ThreadID: 1}).Body)
 	if len(st.StackFrames) == 0 {
 		t.Fatal("expected at least 1 stack frame")
 	}
@@ -261,13 +260,12 @@ console.log("OUT=" + out);
 		t.Fatalf("top frame line = %d, want 14 (original TS line)", top.Line)
 	}
 
-	// Inspect scopes & nested object expansion.
-	scopes := decodeBody[dap.ScopesResponseBody](t, tc.request("scopes", dap.ScopesArguments{FrameID: top.ID}).Body)
+	scopes := decodeBody[protocol.ScopesResponseBody](t, tc.request("scopes", protocol.ScopesArguments{FrameID: top.ID}).Body)
 	if len(scopes.Scopes) == 0 {
 		t.Fatal("expected at least one scope")
 	}
 	localRef := scopes.Scopes[0].VariablesReference
-	vars := decodeBody[dap.VariablesResponseBody](t, tc.request("variables", dap.VariablesArguments{VariablesReference: localRef}).Body)
+	vars := decodeBody[protocol.VariablesResponseBody](t, tc.request("variables", protocol.VariablesArguments{VariablesReference: localRef}).Body)
 	var infoRef int
 	foundAcc := false
 	for _, v := range vars.Variables {
@@ -284,13 +282,12 @@ console.log("OUT=" + out);
 	if infoRef == 0 {
 		t.Fatalf("expected info to be expandable: %+v", vars.Variables)
 	}
-	nested := decodeBody[dap.VariablesResponseBody](t, tc.request("variables", dap.VariablesArguments{VariablesReference: infoRef}).Body)
+	nested := decodeBody[protocol.VariablesResponseBody](t, tc.request("variables", protocol.VariablesArguments{VariablesReference: infoRef}).Body)
 	if len(nested.Variables) == 0 {
 		t.Fatal("expected nested properties on info")
 	}
 
-	// Mutate `acc` via setVariable, then evaluate and step over.
-	setRes := decodeBody[dap.SetVariableResponseBody](t, tc.request("setVariable", dap.SetVariableArguments{
+	setRes := decodeBody[protocol.SetVariableResponseBody](t, tc.request("setVariable", protocol.SetVariableArguments{
 		VariablesReference: localRef,
 		Name:               "acc",
 		Value:              "20",
@@ -299,7 +296,7 @@ console.log("OUT=" + out);
 		t.Fatalf("setVariable returned %q, want 20", setRes.Value)
 	}
 
-	evalRes := decodeBody[dap.EvaluateResponseBody](t, tc.request("evaluate", dap.EvaluateArguments{
+	evalRes := decodeBody[protocol.EvaluateResponseBody](t, tc.request("evaluate", protocol.EvaluateArguments{
 		Expression: "acc + info.pair.a",
 		FrameID:    top.ID,
 	}).Body)
@@ -308,10 +305,10 @@ console.log("OUT=" + out);
 	}
 
 	tc.request("next", nil)
-	_ = decodeBody[dap.StoppedEventBody](t, tc.waitEvent("stopped").Body)
+	_ = decodeBody[protocol.StoppedEventBody](t, tc.waitEvent("stopped").Body)
 
 	tc.request("continue", nil)
-	exited := decodeBody[dap.ExitedEventBody](t, tc.waitEvent("exited").Body)
+	exited := decodeBody[protocol.ExitedEventBody](t, tc.waitEvent("exited").Body)
 	if exited.ExitCode != 0 {
 		t.Fatalf("exitCode = %d, want 0", exited.ExitCode)
 	}
@@ -320,7 +317,7 @@ console.log("OUT=" + out);
 	var outputs strings.Builder
 	for _, ev := range tc.allEv {
 		if ev.Event == "output" {
-			ob := decodeBody[dap.OutputEventBody](t, ev.Body)
+			ob := decodeBody[protocol.OutputEventBody](t, ev.Body)
 			outputs.WriteString(ob.Output)
 		}
 	}
@@ -347,25 +344,25 @@ test("adds numbers", () => {
 	}
 
 	tc := startTestSession(t)
-	tc.request("initialize", dap.InitializeArguments{ClientID: "bun-dap-test"})
+	tc.request("initialize", protocol.InitializeArguments{ClientID: "bun-dap-test"})
 	tc.waitEvent("initialized")
 
-	tc.request("launch", dap.LaunchArguments{
+	tc.request("launch", protocol.LaunchArguments{
 		Program: testFile,
 		Cwd:     dir,
 	})
-	tc.request("setBreakpoints", dap.SetBreakpointsArguments{
-		Source:      dap.Source{Path: testFile},
-		Breakpoints: []dap.SourceBreakpoint{{Line: 6}}, // const sum = a + b;
+	tc.request("setBreakpoints", protocol.SetBreakpointsArguments{
+		Source:      protocol.Source{Path: testFile},
+		Breakpoints: []protocol.SourceBreakpoint{{Line: 6}},
 	})
 	tc.request("configurationDone", nil)
 
-	stopped := decodeBody[dap.StoppedEventBody](t, tc.waitEvent("stopped").Body)
+	stopped := decodeBody[protocol.StoppedEventBody](t, tc.waitEvent("stopped").Body)
 	if stopped.Reason != "breakpoint" {
 		t.Fatalf("stop reason = %q, want breakpoint", stopped.Reason)
 	}
-	st := decodeBody[dap.StackTraceResponseBody](t, tc.request("stackTrace", dap.StackTraceArguments{ThreadID: 1}).Body)
-	ev := decodeBody[dap.EvaluateResponseBody](t, tc.request("evaluate", dap.EvaluateArguments{
+	st := decodeBody[protocol.StackTraceResponseBody](t, tc.request("stackTrace", protocol.StackTraceArguments{ThreadID: 1}).Body)
+	ev := decodeBody[protocol.EvaluateResponseBody](t, tc.request("evaluate", protocol.EvaluateArguments{
 		Expression: "a + b",
 		FrameID:    st.StackFrames[0].ID,
 	}).Body)
@@ -373,7 +370,7 @@ test("adds numbers", () => {
 		t.Fatalf("evaluate = %q, want 42", ev.Result)
 	}
 	tc.request("continue", nil)
-	exited := decodeBody[dap.ExitedEventBody](t, tc.waitEvent("exited").Body)
+	exited := decodeBody[protocol.ExitedEventBody](t, tc.waitEvent("exited").Body)
 	if exited.ExitCode != 0 {
 		t.Fatalf("bun test exitCode = %d, want 0", exited.ExitCode)
 	}
@@ -394,28 +391,28 @@ console.log("DONE=" + total);
 	}
 
 	tc := startTestSession(t)
-	tc.request("initialize", dap.InitializeArguments{ClientID: "bun-dap-test"})
+	tc.request("initialize", protocol.InitializeArguments{ClientID: "bun-dap-test"})
 	tc.waitEvent("initialized")
 
-	tc.request("launch", dap.LaunchArguments{
+	tc.request("launch", protocol.LaunchArguments{
 		Program: script,
 		Cwd:     dir,
 	})
-	tc.request("setBreakpoints", dap.SetBreakpointsArguments{
-		Source: dap.Source{Path: script},
-		Breakpoints: []dap.SourceBreakpoint{
+	tc.request("setBreakpoints", protocol.SetBreakpointsArguments{
+		Source: protocol.Source{Path: script},
+		Breakpoints: []protocol.SourceBreakpoint{
 			{Line: 3, LogMessage: "LOG_I={i}"},
 			{Line: 4, Condition: "i === 7"},
 		},
 	})
 	tc.request("configurationDone", nil)
 
-	stopped := decodeBody[dap.StoppedEventBody](t, tc.waitEvent("stopped").Body)
+	stopped := decodeBody[protocol.StoppedEventBody](t, tc.waitEvent("stopped").Body)
 	if stopped.Reason != "breakpoint" {
 		t.Fatalf("stop reason = %q, want breakpoint", stopped.Reason)
 	}
-	st := decodeBody[dap.StackTraceResponseBody](t, tc.request("stackTrace", dap.StackTraceArguments{ThreadID: 1}).Body)
-	ev := decodeBody[dap.EvaluateResponseBody](t, tc.request("evaluate", dap.EvaluateArguments{
+	st := decodeBody[protocol.StackTraceResponseBody](t, tc.request("stackTrace", protocol.StackTraceArguments{ThreadID: 1}).Body)
+	ev := decodeBody[protocol.EvaluateResponseBody](t, tc.request("evaluate", protocol.EvaluateArguments{
 		Expression: "i",
 		FrameID:    st.StackFrames[0].ID,
 	}).Body)
@@ -424,7 +421,7 @@ console.log("DONE=" + total);
 	}
 
 	tc.request("continue", nil)
-	exited := decodeBody[dap.ExitedEventBody](t, tc.waitEvent("exited").Body)
+	exited := decodeBody[protocol.ExitedEventBody](t, tc.waitEvent("exited").Body)
 	if exited.ExitCode != 0 {
 		t.Fatalf("exitCode = %d, want 0", exited.ExitCode)
 	}
@@ -433,7 +430,7 @@ console.log("DONE=" + total);
 	var outputs strings.Builder
 	for _, e := range tc.allEv {
 		if e.Event == "output" {
-			ob := decodeBody[dap.OutputEventBody](t, e.Body)
+			ob := decodeBody[protocol.OutputEventBody](t, e.Body)
 			outputs.WriteString(ob.Output)
 		}
 	}
@@ -483,22 +480,22 @@ console.log("ANSWER=" + answer);
 	}
 
 	tc := startTestSession(t)
-	tc.request("initialize", dap.InitializeArguments{ClientID: "bun-dap-test"})
+	tc.request("initialize", protocol.InitializeArguments{ClientID: "bun-dap-test"})
 	tc.waitEvent("initialized")
 
-	tc.request("attach", dap.AttachArguments{URL: wsURL})
-	tc.request("setBreakpoints", dap.SetBreakpointsArguments{
-		Source:      dap.Source{Path: script},
-		Breakpoints: []dap.SourceBreakpoint{{Line: 2}},
+	tc.request("attach", protocol.AttachArguments{URL: wsURL})
+	tc.request("setBreakpoints", protocol.SetBreakpointsArguments{
+		Source:      protocol.Source{Path: script},
+		Breakpoints: []protocol.SourceBreakpoint{{Line: 2}},
 	})
 	tc.request("configurationDone", nil)
 
-	stopped := decodeBody[dap.StoppedEventBody](t, tc.waitEvent("stopped").Body)
+	stopped := decodeBody[protocol.StoppedEventBody](t, tc.waitEvent("stopped").Body)
 	if stopped.Reason != "breakpoint" {
 		t.Fatalf("stop reason = %q, want breakpoint", stopped.Reason)
 	}
-	st := decodeBody[dap.StackTraceResponseBody](t, tc.request("stackTrace", dap.StackTraceArguments{ThreadID: 1}).Body)
-	ev := decodeBody[dap.EvaluateResponseBody](t, tc.request("evaluate", dap.EvaluateArguments{
+	st := decodeBody[protocol.StackTraceResponseBody](t, tc.request("stackTrace", protocol.StackTraceArguments{ThreadID: 1}).Body)
+	ev := decodeBody[protocol.EvaluateResponseBody](t, tc.request("evaluate", protocol.EvaluateArguments{
 		Expression: "answer",
 		FrameID:    st.StackFrames[0].ID,
 	}).Body)
@@ -507,7 +504,7 @@ console.log("ANSWER=" + answer);
 	}
 	tc.request("continue", nil)
 	term := false
-	tc.request("disconnect", dap.DisconnectArguments{TerminateDebuggee: &term})
+	tc.request("disconnect", protocol.DisconnectArguments{TerminateDebuggee: &term})
 }
 
 func TestE2EExceptionBreakpoints(t *testing.T) {
@@ -523,23 +520,23 @@ explode();
 	}
 
 	tc := startTestSession(t)
-	tc.request("initialize", dap.InitializeArguments{ClientID: "bun-dap-test"})
+	tc.request("initialize", protocol.InitializeArguments{ClientID: "bun-dap-test"})
 	tc.waitEvent("initialized")
 
-	tc.request("launch", dap.LaunchArguments{
+	tc.request("launch", protocol.LaunchArguments{
 		Program: script,
 		Cwd:     dir,
 	})
-	tc.request("setExceptionBreakpoints", dap.SetExceptionBreakpointsArguments{
+	tc.request("setExceptionBreakpoints", protocol.SetExceptionBreakpointsArguments{
 		Filters: []string{"uncaught"},
 	})
 	tc.request("configurationDone", nil)
 
-	stopped := decodeBody[dap.StoppedEventBody](t, tc.waitEvent("stopped").Body)
+	stopped := decodeBody[protocol.StoppedEventBody](t, tc.waitEvent("stopped").Body)
 	if stopped.Reason != "exception" {
 		t.Fatalf("stop reason = %q, want exception", stopped.Reason)
 	}
-	info := decodeBody[dap.ExceptionInfoResponseBody](t, tc.request("exceptionInfo", dap.ExceptionInfoArguments{ThreadID: 1}).Body)
+	info := decodeBody[protocol.ExceptionInfoResponseBody](t, tc.request("exceptionInfo", protocol.ExceptionInfoArguments{ThreadID: 1}).Body)
 	if !strings.Contains(info.Description, "boom-from-bun") {
 		t.Fatalf("unexpected exceptionInfo: %+v", info)
 	}
@@ -557,20 +554,20 @@ console.log("RES=" + fn(7));
 	}
 
 	tc := startTestSession(t)
-	tc.request("initialize", dap.InitializeArguments{ClientID: "bun-dap-test"})
+	tc.request("initialize", protocol.InitializeArguments{ClientID: "bun-dap-test"})
 	tc.waitEvent("initialized")
 
-	tc.request("launch", dap.LaunchArguments{
+	tc.request("launch", protocol.LaunchArguments{
 		Program: script,
 		Cwd:     dir,
 	})
-	tc.request("setExceptionBreakpoints", dap.SetExceptionBreakpointsArguments{
+	tc.request("setExceptionBreakpoints", protocol.SetExceptionBreakpointsArguments{
 		Filters: []string{"debugger"},
 	})
 	tc.request("configurationDone", nil)
 
-	_ = decodeBody[dap.StoppedEventBody](t, tc.waitEvent("stopped").Body)
-	st := decodeBody[dap.StackTraceResponseBody](t, tc.request("stackTrace", dap.StackTraceArguments{ThreadID: 1}).Body)
+	_ = decodeBody[protocol.StoppedEventBody](t, tc.waitEvent("stopped").Body)
+	st := decodeBody[protocol.StackTraceResponseBody](t, tc.request("stackTrace", protocol.StackTraceArguments{ThreadID: 1}).Body)
 	if len(st.StackFrames) == 0 || st.StackFrames[0].Source == nil {
 		t.Fatalf("expected virtual frame source, got %+v", st.StackFrames)
 	}
@@ -578,12 +575,12 @@ console.log("RES=" + fn(7));
 	if ref <= 0 {
 		t.Fatalf("expected sourceReference > 0 for new Function, got %+v", st.StackFrames[0].Source)
 	}
-	srcResp := decodeBody[dap.SourceResponseBody](t, tc.request("source", dap.SourceArguments{SourceReference: ref}).Body)
+	srcResp := decodeBody[protocol.SourceResponseBody](t, tc.request("source", protocol.SourceArguments{SourceReference: ref}).Body)
 	if !strings.Contains(srcResp.Content, "return x * 3") {
 		t.Fatalf("unexpected virtual source content: %q", srcResp.Content)
 	}
 	tc.request("continue", nil)
-	exited := decodeBody[dap.ExitedEventBody](t, tc.waitEvent("exited").Body)
+	exited := decodeBody[protocol.ExitedEventBody](t, tc.waitEvent("exited").Body)
 	if exited.ExitCode != 0 {
 		t.Fatalf("exitCode = %d, want 0", exited.ExitCode)
 	}

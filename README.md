@@ -104,13 +104,24 @@ standalone external debug adapter alongside `gdb`, `lldb-dap`, `dlv`, `debugpy`,
 
 ## Architecture
 
+`bun-dap` follows a strict **Functional Core, Imperative Shell** architecture
+(see [`docs/architecture.md`](docs/architecture.md)):
+
 - `cmd/bun-dap/` — CLI entrypoint (stdio default or `--listen <addr>`).
-- `internal/dap/` — `Content-Length` framed wire codec and DAP message types.
-- `internal/sourcemap/` — Pure-Go Source Map v3 VLQ decoder.
-- `internal/jsc/` — WebKit/JSC Inspector WebSocket client (`ws://`, `wss://`,
-  `ws+unix://`) and `BUN_INSPECT` process launcher.
-- `internal/adapter/` — Serialized DAP $\leftrightarrow$ JSC session engine
-  and live Bun end-to-end tests.
+- `internal/protocol/` — Pure DAP and JSC Inspector data transfer types (zero
+  I/O dependencies).
+- `internal/core/` — Pure, deterministic session state machine, breakpoint
+  placeholder lifecycle, inspection/formatting helpers, and
+  `internal/core/sourcemap/` VLQ engine. Purity across `internal/core/...` and
+  `internal/protocol/...` is enforced mechanically by
+  `internal/core/purity_test.go`.
+- `internal/shell/dapwire/` — `Content-Length` framed DAP wire codec and
+  envelopes.
+- `internal/shell/jsc/` — WebKit/JSC Inspector WebSocket client (`ws://`,
+  `wss://`, `ws+unix://`), `BUN_INSPECT` process launcher, and Source Map v3
+  data-URI/JSON codec.
+- `internal/shell/adapter/` — Thin imperative shell owning locks, channels, OS
+  path/symlink resolution, and RPC execution, plus live Bun end-to-end tests.
 - `internal/version/` — Build-time `-ldflags` and `runtime/debug` metadata.
 
 ## Testing
@@ -119,7 +130,8 @@ standalone external debug adapter alongside `gdb`, `lldb-dap`, `dlv`, `debugpy`,
 go test -race -shuffle=on -count=1 ./...
 ```
 
-The end-to-end suite in `internal/adapter/e2e_test.go` exercises real `bun` on
+The unit suite exercises pure core transitions and AST purity, and the
+end-to-end suite in `internal/shell/adapter/e2e_test.go` exercises real `bun` on
 TypeScript source-mapped breakpoints, `bun test`, conditional breakpoints and
 logpoints, external WebSocket attach, exception breakpoints, and virtual
 sources.

@@ -1,4 +1,4 @@
-package dap
+package dapwire
 
 import (
 	"bufio"
@@ -37,9 +37,6 @@ func TestReadMessageErrors(t *testing.T) {
 }
 
 func TestConnRoundTrip(t *testing.T) {
-	type rw struct {
-		bytes.Buffer
-	}
 	var b bytes.Buffer
 	c := NewConn(nopRWC{&b})
 	if err := c.SendEvent("initialized", nil); err != nil {
@@ -56,7 +53,6 @@ func TestConnRoundTrip(t *testing.T) {
 	if ev.Event != "initialized" || ev.Type != "event" || ev.Seq != 1 {
 		t.Fatalf("unexpected event: %+v", ev)
 	}
-	_ = rw{}
 }
 
 type nopRWC struct{ *bytes.Buffer }

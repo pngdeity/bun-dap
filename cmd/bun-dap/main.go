@@ -11,7 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/pngdeity/bun-dap/internal/adapter"
+	"github.com/pngdeity/bun-dap/internal/shell/adapter"
 	"github.com/pngdeity/bun-dap/internal/version"
 )
 
