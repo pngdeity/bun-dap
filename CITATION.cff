@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata from this file."
+type: software
+title: "bun-dap"
+abstract: "Standalone, zero-dependency Debug Adapter Protocol (DAP) server for Bun"
+authors:
+  - given-names: "Nathan"
+    family-names: "Somers"
+    email: "pngdeity@tutanota.com"
+repository-code: "https://github.com/pngdeity/bun-dap"
+license: Apache-2.0
+keywords:
+  - "bun"
+  - "dap"
+  - "debug-adapter-protocol"
+  - "debugger"
+  - "golang"
+  - "typescript"
+  - "neovim"
+  - "zed"
+  - "helix"
+  - "opencode"

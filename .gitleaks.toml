@@ -1,0 +1,4 @@
+title = "bun-dap secret detection"
+
+[extend]
+useDefault = true
