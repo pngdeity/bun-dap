@@ -661,13 +661,13 @@ func (s *Session) handleContinue() (protocol.ContinueResponseBody, error) {
 
 func (s *Session) handleStep(method string) error {
 	c := s.getClient()
-	if c == nil {
+	if c == nil || c.IsClosed() {
 		return errors.New("inspector not connected")
 	}
 	s.clearPausedState()
 	ctx, cancel := context.WithTimeout(s.ctx, callTimeout)
 	defer cancel()
-	if err := c.Call(ctx, method, nil, nil); err != nil {
+	if err := c.Call(ctx, method, nil, nil); err != nil && !errors.Is(err, jsc.ErrClosed) {
 		return err
 	}
 	_ = s.conn.SendEvent("continued", protocol.ContinuedEventBody{

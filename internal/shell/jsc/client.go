@@ -22,6 +22,10 @@ import (
 // MaxFrameSize caps incoming JSC WebSocket messages (16 MiB).
 const MaxFrameSize = 16 << 20
 
+// ErrClosed is returned when a JSC inspector WebSocket connection closes before
+// completing a call.
+var ErrClosed = errors.New("jsc: connection closed")
+
 // Error represents a JSON-RPC error returned by Bun's JSC inspector.
 type Error struct {
 	Code    int    `json:"code"`
@@ -179,8 +183,11 @@ func (c *Client) readPump() {
 }
 
 func (c *Client) failPending(err error) {
-	if err == nil {
-		err = errors.New("jsc: connection closed")
+	switch {
+	case err == nil:
+		err = ErrClosed
+	case !errors.Is(err, ErrClosed):
+		err = fmt.Errorf("%w: %w", ErrClosed, err)
 	}
 	c.mu.Lock()
 	c.closed = true
@@ -192,6 +199,13 @@ func (c *Client) failPending(err error) {
 	}
 }
 
+// IsClosed reports whether the underlying WebSocket connection has closed.
+func (c *Client) IsClosed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
+}
+
 // Call invokes a JSC inspector command and unmarshals its result into out if non-nil.
 func (c *Client) Call(ctx context.Context, method string, params any, out any) error {
 	id := c.nextID.Add(1)
@@ -200,7 +214,7 @@ func (c *Client) Call(ctx context.Context, method string, params any, out any) e
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return errors.New("jsc: connection closed")
+		return ErrClosed
 	}
 	c.pending[id] = ch
 	c.mu.Unlock()

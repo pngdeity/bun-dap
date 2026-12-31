@@ -3,6 +3,7 @@ package jsc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -69,6 +70,36 @@ func TestDialSendsRefEventLoopHeaderAndRoundTrips(t *testing.T) {
 	}
 	if ev := <-evCh; ev != "Debugger.scriptParsed" {
 		t.Fatalf("event = %q, want Debugger.scriptParsed", ev)
+	}
+}
+
+func TestCallReturnsErrClosedWhenPeerClosesAfterRequest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		_, _, _ = conn.Read(r.Context())
+		_ = conn.Close(websocket.StatusNormalClosure, "bye")
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	client, err := Dial(ctx, wsURL, nil, nil)
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	err = client.Call(ctx, "Debugger.resume", nil, nil)
+	if !errors.Is(err, ErrClosed) {
+		t.Fatalf("expected ErrClosed, got %v", err)
+	}
+	if !client.IsClosed() {
+		t.Fatal("expected client.IsClosed() to be true")
 	}
 }
 
