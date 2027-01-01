@@ -334,12 +334,27 @@ func FormatRemoteObject(obj protocol.JSRemoteObject) string {
 			return strconv.Quote(obj.Description)
 		}
 		return `""`
-	case "boolean", "number":
+	case "boolean":
 		if obj.Value != nil {
 			return fmt.Sprint(obj.Value)
 		}
 		if obj.Description != "" {
 			return obj.Description
+		}
+		return obj.Type
+	case "number":
+		if obj.Description != "" {
+			return obj.Description
+		}
+		if f, ok := obj.Value.(float64); ok {
+			const maxSafeInt = 9007199254740991 // 2^53 - 1
+			if f >= -maxSafeInt && f <= maxSafeInt && float64(int64(f)) == f {
+				return strconv.FormatInt(int64(f), 10)
+			}
+			return strconv.FormatFloat(f, 'g', -1, 64)
+		}
+		if obj.Value != nil {
+			return fmt.Sprint(obj.Value)
 		}
 		return obj.Type
 	case "symbol", "bigint", "function":

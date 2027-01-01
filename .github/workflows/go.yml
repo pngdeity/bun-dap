@@ -71,26 +71,67 @@ jobs:
         with:
           args: -severity medium -confidence medium ./...
 
-  build:
+  release:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [lint, test, security]
-    if: startsWith(github.ref, 'refs/tags/')
-    strategy:
-      matrix:
-        goos: [linux, darwin]
-        goarch: [amd64, arm64]
-      fail-fast: false
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: .go-version
           cache: true
-      - run: |
-          CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} \
-            go build -trimpath -ldflags="-s -w" -o dist/ ./cmd/...
+      - name: Build release archives and checksums
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          COMMIT="$(git rev-parse --short HEAD)"
+          LDFLAGS="-s -w -X github.com/pngdeity/bun-dap/internal/version.Version=${VER} -X github.com/pngdeity/bun-dap/internal/version.Commit=${COMMIT} -X github.com/pngdeity/bun-dap/internal/version.Date=${DATE}"
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            GOOS="${target%/*}"
+            GOARCH="${target#*/}"
+            STAGE="dist/bun-dap_${VER}_${GOOS}_${GOARCH}"
+            mkdir -p "${STAGE}"
+            CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
+              go build -trimpath -ldflags="${LDFLAGS}" -o "${STAGE}/bun-dap" ./cmd/bun-dap
+            cp LICENSE README.md "${STAGE}/"
+            tar -C dist -czf "${STAGE}.tar.gz" "bun-dap_${VER}_${GOOS}_${GOARCH}"
+            rm -rf "${STAGE}"
+          done
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.goos }}-${{ matrix.goarch }}
+          name: release-dist
           path: dist/
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/*.tar.gz dist/SHA256SUMS --clobber
+            exit 0
+          fi
+          VER="${GITHUB_REF_NAME#v}"
+          NOTES="$(awk -v ver="${VER}" '
+            $0 ~ "^## \\[" ver "\\]" { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md)"
+          if [[ -n "${NOTES//[[:space:]]/}" ]]; then
+            printf '%s\n' "${NOTES}" > /tmp/release-notes.md
+            gh release create "${GITHUB_REF_NAME}" \
+              dist/*.tar.gz dist/SHA256SUMS \
+              --title "${GITHUB_REF_NAME}" \
+              --notes-file /tmp/release-notes.md
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              dist/*.tar.gz dist/SHA256SUMS \
+              --title "${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi
