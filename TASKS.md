@@ -26,39 +26,6 @@
 
 ## P1
 
-- [ ] Example task — delete this block when you add real work
-  - **ID**: example-task
-  - **Tags**: backend
-  - **Details**: Replace with the change and why it is needed.
-  - **Acceptance**: The new behavior is covered by a test.
-  - **Verification**: `go test ./...`
-  - **Files**: `src/`, `tests/`
-  - **Touches**: `src/`
-
 ## P2
 
-- [ ] Standing audit loop — run once, then delete this block (@agent-id)
-  - **ID**: standing-audit-gap-loop
-  - **Tags**: standing-loop, meta
-  - **Details**: Audit this repository for work that is missing from the queue:
-    unfinished TODO/FIXME/HACK annotations, documentation that contradicts the
-    code, CI checks that no longer match the build, and dependency or tool
-    versions that have drifted. Queue what you find; fix nothing in this run.
-    Rewrite this Details field for this repository before running it — a
-    generic brief produces generic tasks.
-  - **Acceptance**: Every finding is a task in the tier it belongs to, with an
-    ID, Details, and a Verification command. No finding is duplicated by an
-    existing task. This block is removed in the same commit. No source file
-    outside TASKS.md changed.
-  - **Verification**: `npx @tasks-md/lint TASKS.md && test -z "$(git status --porcelain -- . ':!TASKS.md')"`
-  - **Files**: `TASKS.md`, `AGENTS.md`, `docs/`
-  - **Touches**: `TASKS.md`
-
 ## P3
-
-- [ ] Example of an externally blocked task — delete this block
-  - **ID**: example-blocked
-  - **Details**: Use Blocked for constraints outside the queue, such as an
-    approval or a credential. Use Blocked by for another task's ID.
-  - **Blocked**: needs-user-approval — posting publicly as the user requires
-    explicit confirmation.
